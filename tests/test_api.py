@@ -2,6 +2,7 @@
 
 from tests import helpers  # noqa: F401  先于 app
 
+import base64
 import os
 import shutil
 import time
@@ -70,6 +71,13 @@ class ApiTest(unittest.TestCase):
         c = self.client(ALICE)
         r = c.post("/api/tasks", data="title=x", content_type="application/x-www-form-urlencoded")
         self.assertEqual(r.status_code, 415)
+
+    def test_deeply_nested_cookie(self):
+        """头里嵌套几千层的假 cookie：回 401，不是 500（CVE-2026-102265，pyjwt 2.14.0 修的，别降回去）。"""
+        head = b'{"alg":"HS256","x":' + b"[" * 3000 + b"]" * 3000 + b"}"
+        c = self.client()
+        c.set_cookie(webapp.COOKIE_NAME, base64.urlsafe_b64encode(head).rstrip(b"=").decode() + ".e30.AA")
+        self.assertEqual(c.get("/api/bootstrap").status_code, 401)
 
     # --- 静态文件版本号 ---------------------------------------------------
     def test_versioned_assets(self):

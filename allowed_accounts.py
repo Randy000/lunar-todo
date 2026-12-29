@@ -25,7 +25,7 @@ import sys
 import threading
 from pathlib import Path
 
-MAX_IDS = 200   # 纯属兜底，这是几个自用小站不是 SaaS
+MAX_IDS = 200   # 纯属兜底，自用的，不是 SaaS
 MAX_NOTE = 40   # 备注是标签不是日记
 
 # 账号字符集：数字 Chat ID、@username 都能落进来；顺手挡掉路径分隔符与空白

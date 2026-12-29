@@ -1,7 +1,7 @@
 """待办：登录网关 + JSON 接口 + 静态页面（一个 Flask，gunicorn -w 1）。
 
 登录：Telegram Chat ID → 机器人发 6 位验证码 → JWT，放 HttpOnly Cookie（4 周）。
-跟它们不同的三处：
+三处要留意：
   - 验证码由本站专用机器人发（TODO_BOT_TOKEN，它只发验证码）；
   - 名单没配时只放管理员（见 access.py）；
   - 给别的智能体用的 API 令牌（Authorization: Bearer td_…，设置里生成）：权限 = 令牌主人，

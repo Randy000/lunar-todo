@@ -1,8 +1,9 @@
 # 钉死版本：start.sh 每次启动都 pip install -r，写 >= 会在重建 venv 时悄悄换大版本。
 # 前五个照线上 venv（Python 3.10，2026-09-24 pip list）。升级先在本地 3.10 venv 把 tests/ 跑过。
+# 2026-12-29 单独升了 werkzeug、pyjwt（已知漏洞）：对本站有影响的只有 CVE-2026-102265，嵌套很深的假 cookie 让 pyjwt 2.13.0 报 500。
 flask==3.1.3
-werkzeug==3.1.8
-pyjwt==2.13.0
+werkzeug==3.1.9
+pyjwt==2.15.1
 requests==2.34.2
 gunicorn==26.0.0
 # 农历 / 节气 / 法定节假日（6tail，MIT）。1.4.9 = 1.4.8 + 2027 年节假日 + 两处小修（2026-11-19 逐文件比对过）。

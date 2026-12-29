@@ -39,7 +39,7 @@ import java.util.Locale
 
 val Context.app get() = applicationContext as App
 
-/** 界面只有中文：手机系统是英文（印度版氧 OS）也按中文排字、选字形 */
+/** 界面只有中文：手机系统是英文也按中文排字、选字形 */
 fun Context.zh(): Context = createConfigurationContext(Configuration(resources.configuration).apply { setLocale(Locale.SIMPLIFIED_CHINESE) })
 
 class App : Application() {
