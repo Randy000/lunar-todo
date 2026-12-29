@@ -212,6 +212,46 @@ class ApiTest(unittest.TestCase):
         # 登上了就不用等：换台设备能接着登
         self.assertEqual(c.post("/api/auth/send-code", json={"tg_account": ALICE}).status_code, 200)
 
+    def test_otp_others_cannot_void_mine(self):
+        """知道我的号的人猜错、再要一个，都动不了我这一页刚要的码；每个码还是只能猜一次。"""
+        c = self.client()
+
+        def send(**kw):
+            return c.post("/api/auth/send-code", json={"tg_account": ALICE, **kw}).status_code
+
+        def verify(code, **kw):
+            return c.post("/api/auth/verify-code", json={"tg_account": ALICE, "code": code, **kw}).status_code
+
+        def sent():
+            return self.bot.sent[-1][1].split("：")[1][:6]
+
+        self.assertEqual(send(nonce="mine"), 200)
+        mine = sent()
+        wrong = "000000" if mine != "000000" else "000001"
+        for kw in ({}, {"nonce": ""}, {"nonce": "other"}, {"nonce": ["mine"]}, {"nonce": None}):
+            self.assertEqual(verify(wrong, **kw), 401)
+            self.assertEqual(verify(mine, **kw), 401, kw)  # 别的页面拿着对的码也不认
+        webapp.otp_sent_at[ALICE] -= webapp.OTP_RESEND_INTERVAL
+        self.assertEqual(send(nonce="other"), 200)  # 别人又要了一个
+        theirs = sent()
+        self.assertEqual(verify(mine, nonce="mine"), 200)
+        # 自己那一页猜错还是当场作废
+        self.assertEqual(verify("１２３４５６", nonce="other"), 401)  # 全角数字算猜错，不是 500
+        self.assertEqual(verify(theirs, nonce="other"), 401)
+
+    def test_otp_expired_codes_dropped(self):
+        """换着随机串要码，过期的不能越攒越多。"""
+        c = self.client()
+        for i in range(8):
+            self.assertEqual(c.post("/api/auth/send-code", json={"tg_account": ALICE, "nonce": str(i)}).status_code, 200)
+            for entry in webapp.otp_store.values():
+                entry["expires_at"] -= webapp.OTP_RESEND_INTERVAL
+            webapp.otp_sent_at[ALICE] -= webapp.OTP_RESEND_INTERVAL
+        self.assertLessEqual(len(webapp.otp_store), webapp.OTP_TTL // webapp.OTP_RESEND_INTERVAL + 1)
+        code = self.bot.sent[-1][1].split("：")[1][:6]
+        webapp.otp_store[next(reversed(webapp.otp_store))]["expires_at"] = time.time() - 1
+        self.assertEqual(c.post("/api/auth/verify-code", json={"tg_account": ALICE, "code": code, "nonce": "7"}).status_code, 401)
+
     def test_otp_bot_not_started(self):
         self.bot.fail = tg.TgError(403, "Forbidden: bot can't initiate conversation with a user")
         r = self.client().post("/api/auth/send-code", json={"tg_account": ALICE})

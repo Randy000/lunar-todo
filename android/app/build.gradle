@@ -69,7 +69,8 @@ android {
         textReport true
     }
     packaging { resources { excludes += ['/META-INF/{AL2.0,LGPL2.1}', 'DebugProbesKt.bin', 'kotlin-tooling-metadata.json'] } }
-    testOptions { unitTests.all { maxHeapSize = '1g'; systemProperty 'repo', rootProject.file('..').absolutePath; testLogging { exceptionFormat 'full' } } }
+    // upToDateWhen false：测试还对着仓库里的网页和后端跑，Gradle 看不见那边改没改，沿用旧结果等于没测
+    testOptions { unitTests.all { outputs.upToDateWhen { false }; maxHeapSize = '1g'; systemProperty 'repo', rootProject.file('..').absolutePath; testLogging { exceptionFormat 'full' } } }
 }
 
 dependencies {

@@ -51,7 +51,7 @@ COOKIE_NAME = "td_auth"
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") != "0"
 OTP_TTL = 300
 OTP_RESEND_INTERVAL = 60
-otp_store = {}  # {账号: {code, expires_at}} —— 进程内存，所以 -w 1
+otp_store = {}  # {(账号, nonce): {code, expires_at}} —— 进程内存，所以 -w 1。nonce 见 _otp_key
 # {账号: 上次发码的时间}。重发间隔只看它，跟码分开记：猜错作废的只是码，不然知道别人号的能「要码 → 猜错 → 马上再要」，没完没了地猜、刷屏
 otp_sent_at = {}
 
@@ -190,6 +190,13 @@ def auth_bot():
     return jsonify({"username": _bot_name()})
 
 
+def _otp_key(account, data):
+    """码按「谁要的」分开记：登录页 / app 自己生成一个随机串 nonce，要码、验码都带上。知道号的人没有它，猜错、再要一个
+    都动不了本人刚要的码。没带的（安卓 app 1.5 及以前）都算空串：照旧能登，也照旧谁都能猜掉。"""
+    nonce = data.get("nonce")
+    return account, nonce[:64] if isinstance(nonce, str) else ""
+
+
 @app.post("/api/auth/send-code")
 def send_code():
     data = _body()
@@ -208,12 +215,15 @@ def send_code():
         return jsonify({"success": False, "message": f"请 {remaining} 秒后再试"}), 429
 
     code = f"{secrets.randbelow(1000000):06d}"
-    otp_store[account] = {"code": code, "expires_at": now + OTP_TTL}
+    for old in [k for k, v in otp_store.items() if now > v["expires_at"]]:  # 换着 nonce 要、又不来验的，别越攒越多
+        otp_store.pop(old, None)
+    key = _otp_key(account, data)
+    otp_store[key] = {"code": code, "expires_at": now + OTP_TTL}
     otp_sent_at[account] = now
     try:
         bot().send_message(account, f"待办登录验证码：{code}，5 分钟内有效。")
     except tg.TgError as exc:
-        otp_store.pop(account, None)
+        otp_store.pop(key, None)
         otp_sent_at.pop(account, None)  # 没发出去的不算，修好了马上能再试
         if exc.code in (400, 403):  # 没给机器人发过 /start、号码填错
             name = _bot_name()
@@ -233,8 +243,10 @@ def verify_code():
     now = time.time()
     if not access.allowed(account):
         return jsonify({"success": False, "message": "验证码错误或已过期"}), 401
-    entry = otp_store.pop(account, None)  # 一次尝试就作废：猜错要等满重发间隔再要一个，挡住爆破
-    if not entry or now > entry["expires_at"] or not hmac.compare_digest(entry["code"], code):
+    entry = otp_store.pop(_otp_key(account, data), None)  # 一次尝试就作废：猜错要等满重发间隔再要一个，挡住爆破
+    # 先 encode：全角数字这种不是 ASCII 的，compare_digest 直接比会抛错（500）
+    if (not entry or now > entry["expires_at"]
+            or not hmac.compare_digest(entry["code"].encode(), code.encode(errors="replace"))):
         return jsonify({"success": False, "message": "验证码错误或已过期"}), 401
     otp_sent_at.pop(account, None)  # 登上了就不用等，换台设备能接着登
     token = jwt.encode({"tg": account, "iat": int(now), "exp": int(now) + JWT_EXPIRES}, JWT_SECRET,

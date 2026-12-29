@@ -464,15 +464,15 @@ class Engine(
         ((api.call("GET", "/api/auth/bot").json as? JsonObject)?.get("username") as? JsonPrimitive)?.contentOrNull ?: ""
     } catch (e: IOException) { "" }
 
-    /** 回 null = 发出去了，否则是给人看的原因 */
-    suspend fun sendCode(account: String): String? = try {
-        val r = api.call("POST", "/api/auth/send-code", obj("tg_account" to account.trim()))
+    /** 回 null = 发出去了，否则是给人看的原因。[nonce]：要码、验码带同一个随机串，服务端靠它认是谁要的码，别人猜错作废不了 */
+    suspend fun sendCode(account: String, nonce: String): String? = try {
+        val r = api.call("POST", "/api/auth/send-code", obj("tg_account" to account.trim(), "nonce" to nonce))
         if (r.ok) null else r.message
     } catch (e: IOException) { reason(e) }
 
-    suspend fun login(account: String, code: String): String? {
+    suspend fun login(account: String, code: String, nonce: String): String? {
         val r = try {
-            api.call("POST", "/api/auth/verify-code", obj("tg_account" to account.trim(), "code" to code.trim()))
+            api.call("POST", "/api/auth/verify-code", obj("tg_account" to account.trim(), "code" to code.trim(), "nonce" to nonce))
         } catch (e: IOException) { return reason(e) }
         if (!r.ok) return r.message
         val cookie = r.setCookie ?: return "登录没成：服务端没给登录凭证"

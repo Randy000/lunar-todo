@@ -73,12 +73,14 @@ const otpInputs=document.querySelectorAll('.otp-input');
 // 不知道自己 Chat ID 的：给本站机器人发 /start，它会回过来（bot.py）
 fetch('/api/auth/bot').then(r=>r.json()).then(d=>{ if(d.username){ const a=document.createElement('a'); a.href='https://t.me/'+encodeURIComponent(d.username); a.textContent='@'+d.username; a.target='_blank'; a.rel='noopener'; const h=document.getElementById('bot-hint'); h.append('不知道的话，先在 Telegram 里给 ', a, ' 发一句 /start，它会回给你。'); } }).catch(()=>{});
 
+// 这一页自己的随机串，要码、验码都带：服务端靠它认是谁要的码，知道你号的人猜错、再要一个，都作废不了你这个
+const nonce = crypto.getRandomValues(new Uint32Array(4)).join('-');
 async function sendCode(id) {
-  const r = await fetch('/api/auth/send-code', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tg_account: id})});
+  const r = await fetch('/api/auth/send-code', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tg_account: id, nonce})});
   return r.json();
 }
 async function verifyCode(id, code) {
-  const r = await fetch('/api/auth/verify-code', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tg_account: id, code})});
+  const r = await fetch('/api/auth/verify-code', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tg_account: id, code, nonce})});
   return {ok: r.ok, data: await r.json()};
 }
 

@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 @Composable fun LoginPage() = Box(Modifier.fillMaxSize().background(C.bg).systemBarsPadding().imePadding(), contentAlignment = Alignment.Center) {
     Column(Modifier.widthIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(24.dp)) {
@@ -70,6 +71,8 @@ import kotlinx.coroutines.launch
     // 码发给了谁；空 = 还没发。去 Telegram 抄码的工夫 app 可能被系统杀掉：记 5 分钟（码的有效期），回来接着填
     val prefs = ui.app.prefs
     var sent by rememberSaveable { mutableStateOf(prefs.getString("login.sent", "")!!.takeIf { System.currentTimeMillis() - prefs.getLong("login.at", 0) < 5 * 60_000 } ?: "") }
+    // 要码、验码带的随机串（见 Engine.sendCode）。存着：app 被杀过，回来填的码才对得上
+    val nonce = remember { prefs.getString("login.nonce", null) ?: UUID.randomUUID().toString().also { prefs.edit { putString("login.nonce", it) } } }
     fun mark(id: String) { sent = id; prefs.edit { putString("login.sent", id); putLong("login.at", System.currentTimeMillis()) } }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
@@ -84,7 +87,7 @@ import kotlinx.coroutines.launch
         if (busy || id.isEmpty()) return
         scope.launch {
             busy = true; err = ""
-            val e = ui.engine.sendCode(id)
+            val e = ui.engine.sendCode(id, nonce)
             busy = false
             if (e == null) { mark(id); code = TextFieldValue(""); wait = 60 } else err = e
         }
@@ -93,7 +96,7 @@ import kotlinx.coroutines.launch
         if (busy || c.length != 6) return
         scope.launch {
             busy = true; err = ""
-            val e = ui.engine.login(sent, c)
+            val e = ui.engine.login(sent, c, nonce)
             busy = false
             if (e == null) { mark(""); onIn() }
             else if ("验证码" in e) { err = "$e，重新发一个"; code = TextFieldValue("") }  // 码只能试一次，错了就作废

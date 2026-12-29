@@ -1,5 +1,5 @@
 // 浏览器冒烟测试：把主要流程点一遍，全程不许有控制台报错 / 页面异常，关键画面截图到 tests/.out/。
-// 先起站：.venv/bin/python tests/ui/serve.py 5093 &（同一个 JWT 密钥，自己签 cookie 进门，不走验证码）
+// 先起站：.venv/bin/python tests/ui/serve.py 5093 &（同一个 JWT 密钥，自己签 cookie 进门；验证码只有 login() 那一步走）
 // 跑：NODE_PATH=<装了 playwright 的 node_modules> CHROME_PATH=<chrome-headless-shell> node tests/ui/smoke.js
 // 每次要新起一个 serve.py（用的是空库）。
 const {chromium} = require('playwright');
@@ -895,6 +895,30 @@ async function f3(browser) {
   }
 }
 
+// 登录页真走一遍。知道我号的人没有这一页的 nonce：猜错、再来要，都碰不到我刚要的码
+async function login(browser) {
+  step('登录：别人拿着我的号猜错，我刚要的码照样能用');
+  const ctx = await browser.newContext({locale: 'zh-CN'});
+  const page = lastPage = await ctx.newPage();
+  watch(page, '登录');
+  const stranger = (what, body) => fetch(`${BASE}/api/auth/${what}`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({tg_account: ADMIN, ...body})}).then(r => r.status);
+  await page.goto(BASE + '/login.html');
+  await page.fill('#chat-id', ADMIN);
+  await page.click('#send-btn');
+  await page.waitForSelector('#s2.active');
+  const code = await (await fetch(BASE + '/__dev/code')).text();
+  assert.match(code, /^\d{6}$/);
+  assert.strictEqual(await stranger('verify-code', {code: code === '000000' ? '000001' : '000000'}), 401);
+  assert.strictEqual(await stranger('verify-code', {code, nonce: 'other'}), 401);
+  assert.strictEqual(await stranger('send-code', {nonce: 'other'}), 429);
+  await page.click('.otp-input');
+  await page.keyboard.type(code);
+  await page.click('#verify-btn');
+  await page.waitForSelector('.nav-item');
+  await ctx.close();
+}
+
 // 到点提醒（网页推送，2026-12-18）。无头 Chrome 的上下文相当于无痕，订不了真推送：PushManager 换成假的
 // （假订阅存在 localStorage，刷新后还在），别的都是真的：sw.js 注册、服务端存订阅、CDP 往 sw.js 里推一条看通知。
 // 真推送（Google 的推送服务）手动试过：见 docs/推送.md。
@@ -1105,6 +1129,7 @@ async function pushes(browser) {
     await mobile(browser);
     await dark(browser);
     await f3(browser);
+    await login(browser);
     await pushes(browser);
     assert.deepStrictEqual(errors, [], '控制台有报错');
     console.log('全部通过');

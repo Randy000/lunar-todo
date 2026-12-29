@@ -48,6 +48,7 @@ class EngineTest {
 
     companion object {
         const val ME = "999999999"
+        const val NONCE = "engine-test"
         const val OTHER = "111111111"
         lateinit var server: Process
         lateinit var url: String
@@ -77,8 +78,8 @@ class EngineTest {
     private fun engine() = Engine(api, disk, scope, Dispatchers.IO, { now() }, listOf(30, 60), version = version).also { it.active = true; it.start() }
 
     private suspend fun signIn(e: Engine, who: String = ME) {
-        assertNull(e.sendCode(who))
-        assertNull(e.login(who, code()))
+        assertNull(e.sendCode(who, NONCE))
+        assertNull(e.login(who, code(), NONCE))
         e.state.first { it.data != null }
         cookie = e.state.value.session.cookie
     }
@@ -146,9 +147,14 @@ class EngineTest {
         e.awaitReady()
         assertEquals(Auth.OUT, e.state.value.session.auth)
         assertEquals("todo_dev_bot", e.botName())
-        assertEquals("无法发送", e.sendCode("222222222"))
-        assertNull(e.sendCode(ME))
-        assertEquals("验证码错误或已过期", e.login(ME, "000000".takeIf { it != code() } ?: "111111"))
+        assertEquals("无法发送", e.sendCode("222222222", NONCE))
+        suspend fun wrong() = "000000".takeIf { it != code() } ?: "111111"
+        assertNull(e.sendCode(ME, NONCE))
+        assertEquals("验证码错误或已过期", e.login(ME, wrong(), NONCE))
+        assertEquals("验证码错误或已过期", e.login(ME, code(), NONCE))  // 自己猜错，这个码就作废
+        assertNull(e.sendCode(ME, NONCE))
+        assertEquals(401, direct.call("POST", "/api/auth/verify-code", obj("tg_account" to ME, "code" to wrong())).code)
+        assertNull(e.login(ME, code(), NONCE))  // 别人拿着我的号猜错，作废不了我的
         signIn(e)
         assertEquals("任务", e.data.listName(e.data.defaultList!!.id))
         e.add("一条")
@@ -359,7 +365,7 @@ class EngineTest {
             e.refresh()
             withTimeout(10_000) { arrived.await() }
             e.logout()
-            if (again) { assertNull(e.sendCode(ME)); assertNull(e.login(ME, code())) }
+            if (again) { assertNull(e.sendCode(ME, NONCE)); assertNull(e.login(ME, code(), NONCE)) }
             release.complete(Unit)
             if (again) withTimeout(10_000) { e.state.first { it.data != null } } else delay(300)
             assertEquals(if (again) Auth.OK else Auth.OUT, e.state.value.session.auth)
