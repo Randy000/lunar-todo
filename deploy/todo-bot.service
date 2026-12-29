@@ -1,0 +1,15 @@
+[Unit]
+Description=待办 todo（Telegram 机器人：回 /start、每天备份；验证码由网站发）
+After=network-online.target todo.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/todo
+ExecStart=/bin/bash /opt/todo/start_bot.sh
+Restart=always
+RestartSec=10s
+UMask=0077
+
+[Install]
+WantedBy=default.target

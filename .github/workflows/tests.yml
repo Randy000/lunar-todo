@@ -1,0 +1,82 @@
+# 自动测试：push 到 main、开 PR、在 Actions 页手动点都会跑。只跑测试，不上线（上线照旧是白名单页「网站更新」/ todo-sync）。
+# 命令跟 CLAUDE.md「测试」第一行一样：后端 + 前后端农历一致性（tests/test_lunar_parity.py 要 node，找不到会整组跳过，
+# 所以紧接着一步查：不许有跳过）。最后照「测试」后几行跑 tests/ui/smoke.js（playwright 截图冒烟，先起 tests/ui/serve.py 5093、空库）：
+# playwright 1.65.1 和它自带的 Chromium（版本跟着 playwright 钉死；runner 预装的 Chrome 随镜像变，不用），只在 CI 装、不进仓库。
+# 要完整的 Chromium：Headless Shell 把通知权限一律报成「拦了」，「到点提醒」那几步过不了（12-18 加了推送以后一直红，12-29 换）。
+# 12-02 在 开发机 照这个做法跑：102 个全过，没有跳过；冒烟连跑 12 次全过（含只给两个核、没装中文字体、换 开发机 的 Chrome 158），每次约 15 秒。
+name: tests
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', 'deploy/**', 'CLAUDE.md']   # static/api.md 有测试读，别加 **.md
+  pull_request:
+    paths-ignore: ['docs/**', 'deploy/**', 'CLAUDE.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash   # 带 pipefail：测试失败不会被 tee 吞掉
+
+jobs:
+  unittest:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.10.22'  # 跟本地 .venv 同版本（服务器也是 3.10）
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'  # 跟 开发机 一样
+
+      - name: 建 venv（依赖照 requirements.txt）
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -V
+          "$RUNNER_TEMP/venv/bin/pip" install --disable-pip-version-check -q -r requirements.txt
+          "$RUNNER_TEMP/venv/bin/pip" freeze
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      - name: 测试
+        run: |
+          node --version
+          python -m unittest discover -v -s tests -t . 2>&1 | tee "$RUNNER_TEMP/unittest.log"
+
+      - name: 不许有跳过（跳过多半是 node 没装上，农历一致性没比）
+        run: |
+          tail -n 3 "$RUNNER_TEMP/unittest.log"
+          if grep -E "skipped '|skipped=[0-9]" "$RUNNER_TEMP/unittest.log"; then exit 1; fi
+
+      - name: 装 playwright 1.65.1（smoke.js require('playwright')，它钉死 playwright-core 1.65.1）+ 自带的 Chromium
+        id: pw
+        if: ${{ !cancelled() }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --no-package-lock --no-audit --no-fund playwright@1.65.1 playwright-core@1.65.1
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --no-shell chromium
+
+      - name: 浏览器冒烟（先起 tests/ui/serve.py 5093、空库，再 node tests/ui/smoke.js）
+        if: ${{ !cancelled() && steps.pw.outcome == 'success' }}
+        env:
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+        run: |
+          export CHROME_PATH=$(node -p "require('playwright').chromium.executablePath()")
+          python tests/ui/serve.py 5093 > "$RUNNER_TEMP/serve.log" 2>&1 &
+          srv=$!
+          trap 'kill "$srv" 2>/dev/null || true' EXIT
+          for _ in $(seq 50); do curl -fsS -o /dev/null http://127.0.0.1:5093/healthz 2>/dev/null && break; sleep 0.2; done
+          curl -fsS -o /dev/null http://127.0.0.1:5093/healthz || { echo "serve.py 10 秒没起来"; cat "$RUNNER_TEMP/serve.log"; exit 1; }
+          # smoke.js 没过：退出码 1（截图在 tests/.out/FAIL.png）；把站点那边的输出也贴出来，退出码照传
+          node tests/ui/smoke.js || { rc=$?; echo "--- serve.py 的输出（最后 40 行）"; tail -n 40 "$RUNNER_TEMP/serve.log"; exit $rc; }

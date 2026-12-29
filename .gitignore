@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.jwt_secret
+.jwt_secret.tmp
+data/
+*.db
+*.db-wal
+*.db-shm
+tests/.out/
+.DS_Store

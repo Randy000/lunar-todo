@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 跟 main 那份只差包名（这里不能写变量）：不然长按测试包的图标，开的是正式包、加进正式站 -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="add" android:icon="@drawable/ic_shortcut_add" android:shortcutShortLabel="@string/add_task">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.randy.todo.smoke" android:targetClass="com.randy.todo.QuickAddActivity" />
+    </shortcut>
+</shortcuts>

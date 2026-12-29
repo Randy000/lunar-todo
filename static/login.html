@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>登录 · 待办</title>
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<!-- 一加手机拨静音键发的 F3，别让安卓 Chrome 打开「在网页中查找」（见 index.html） -->
+<script>addEventListener('keydown', e => { if (e.key === 'F3' && (/Android/.test(navigator.userAgent) || 'onorientationchange' in window)) e.preventDefault(); }, true);</script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+body { background: #f4f4f5; display: flex; justify-content: center; align-items: center; height: 100vh; color: #18181b; }
+.card { background: #fff; width: 90%; max-width: 480px; padding: 52px clamp(24px,5vw,48px); border-radius: 20px; box-shadow: 0 4px 40px rgba(0,0,0,0.08); }
+.step { display: none; animation: fadeIn .3s ease; }
+.step.active { display: block; }
+@keyframes fadeIn { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
+h2 { font-size: 28px; font-weight: 600; margin-bottom: 10px; }
+p { font-size: 15px; color: #71717a; margin-bottom: 24px; line-height: 1.6; }
+input[type="text"]:not(.otp-input) { width: 100%; padding: 14px 18px; font-size: 18px; border: 1.5px solid #e4e4e7; border-radius: 10px; outline: none; transition: border-color .2s, box-shadow .2s; margin-bottom: 14px; color: #18181b; }
+input[type="text"]:not(.otp-input):focus { border-color: #000; box-shadow: 0 0 0 3px rgba(0,0,0,.1); }
+.otp-row { display: flex; gap: 6px; margin-bottom: 20px; }
+/* 高度由 padding + line-height 撑出，不写死 height：内容盒永远容得下字形，避免被裁 */
+.otp-input { flex: 1 1 0; min-width: 0; width: 100%; padding: 12px 2px; margin: 0; font-size: clamp(20px, 6.5vw, 28px); line-height: 1.4; font-variant-numeric: tabular-nums; text-align: center; border: 1.5px solid #e4e4e7; border-radius: 10px; outline: none; -webkit-appearance: none; appearance: none; transition: border-color .2s, background .2s, box-shadow .2s; background: #fafafa; color: #18181b; }
+.otp-input:focus { border-color: #000; background: #fff; box-shadow: 0 0 0 3px rgba(0,0,0,.1); }
+button { width: 100%; padding: 16px; background: #18181b; color: #fff; font-size: 17px; font-weight: 500; border: none; border-radius: 10px; cursor: pointer; transition: background .2s; }
+button:hover { background: #27272a; }
+button:disabled { background: #a1a1aa; cursor: not-allowed; }
+.link-btn { background: none; color: #71717a; padding: 0; font-size: 14px; width: auto; margin-top: 16px; display: block; margin-left: auto; margin-right: auto; }
+.link-btn:hover { background: none; color: #18181b; text-decoration: underline; }
+.back { display: inline-block; margin-bottom: 20px; color: #71717a; font-size: 14px; cursor: pointer; }
+.back:hover { color: #18181b; }
+.err { font-size: 14px; color: #dc2626; margin-top: 8px; text-align: center; min-height: 18px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div id="s1" class="step active">
+    <h2>待办</h2>
+    <p>请输入你的 Telegram Chat ID 接收验证码。<span id="bot-hint"></span></p>
+    <form id="f1">
+      <input type="text" id="chat-id" placeholder="" inputmode="numeric" autocomplete="off">
+      <button type="submit" id="send-btn">发送验证码</button>
+    </form>
+    <p class="err" id="e1"></p>
+  </div>
+  <div id="s2" class="step">
+    <span class="back" id="back">← 返回</span>
+    <h2>输入验证码</h2>
+    <p>已发送 6 位验证码至 <strong id="show-id"></strong></p>
+    <form id="f2">
+      <div class="otp-row">
+        <input type="text" maxlength="1" class="otp-input" inputmode="numeric">
+        <input type="text" maxlength="1" class="otp-input" inputmode="numeric">
+        <input type="text" maxlength="1" class="otp-input" inputmode="numeric">
+        <input type="text" maxlength="1" class="otp-input" inputmode="numeric">
+        <input type="text" maxlength="1" class="otp-input" inputmode="numeric">
+        <input type="text" maxlength="1" class="otp-input" inputmode="numeric">
+      </div>
+      <button type="submit" id="verify-btn">验证并登录</button>
+    </form>
+    <p class="err" id="e2"></p>
+    <button class="link-btn" id="resend-btn">未收到？重新发送</button>
+  </div>
+</div>
+<script>
+const s1=document.getElementById('s1'), s2=document.getElementById('s2');
+const chatId=document.getElementById('chat-id'), e1=document.getElementById('e1'), e2=document.getElementById('e2');
+const sendBtn=document.getElementById('send-btn'), verifyBtn=document.getElementById('verify-btn');
+const otpInputs=document.querySelectorAll('.otp-input');
+// 不知道自己 Chat ID 的：给本站机器人发 /start，它会回过来（bot.py）
+fetch('/api/auth/bot').then(r=>r.json()).then(d=>{ if(d.username){ const a=document.createElement('a'); a.href='https://t.me/'+encodeURIComponent(d.username); a.textContent='@'+d.username; a.target='_blank'; a.rel='noopener'; const h=document.getElementById('bot-hint'); h.append('不知道的话，先在 Telegram 里给 ', a, ' 发一句 /start，它会回给你。'); } }).catch(()=>{});
+
+async function sendCode(id) {
+  const r = await fetch('/api/auth/send-code', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tg_account: id})});
+  return r.json();
+}
+async function verifyCode(id, code) {
+  const r = await fetch('/api/auth/verify-code', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tg_account: id, code})});
+  return {ok: r.ok, data: await r.json()};
+}
+
+document.getElementById('f1').addEventListener('submit', async e => {
+  e.preventDefault();
+  e1.textContent='';
+  const id = chatId.value.trim();
+  if (!id) return;
+  sendBtn.disabled=true; sendBtn.textContent='发送中...';
+  try {
+    const d = await sendCode(id);
+    if (d.success) {
+      document.getElementById('show-id').textContent=id;
+      s1.classList.remove('active'); s2.classList.add('active');
+      otpInputs[0].focus();
+    } else { e1.textContent = d.message || '发送失败'; }
+  } catch { e1.textContent='网络错误'; }
+  finally { sendBtn.disabled=false; sendBtn.textContent='发送验证码'; }
+});
+
+document.getElementById('back').addEventListener('click', () => {
+  s2.classList.remove('active'); s1.classList.add('active');
+  otpInputs.forEach(i => i.value=''); e2.textContent='';
+});
+
+document.getElementById('resend-btn').addEventListener('click', async () => {
+  const id=chatId.value.trim(); e2.textContent='';
+  const d = await sendCode(id);
+  e2.textContent = d.success ? '已重新发送' : (d.message||'失败');
+});
+
+otpInputs.forEach((inp, idx) => {
+  inp.addEventListener('keydown', e => { if(e.key==='Backspace'&&inp.value===''&&idx>0){otpInputs[idx-1].focus();otpInputs[idx-1].value='';} });
+  inp.addEventListener('input', () => {
+    inp.value=inp.value.replace(/[^0-9]/g,'');
+    if(inp.value&&idx<5) otpInputs[idx+1].focus();
+    else if(inp.value) verifyBtn.focus();
+  });
+  inp.addEventListener('paste', e => {
+    e.preventDefault();
+    const p=e.clipboardData.getData('text').replace(/[^0-9]/g,'').slice(0,6);
+    for(let i=0;i<p.length;i++) otpInputs[i].value=p[i];
+    if(p.length<6) otpInputs[p.length].focus(); else verifyBtn.focus();
+  });
+});
+
+document.getElementById('f2').addEventListener('submit', async e => {
+  e.preventDefault(); e2.textContent='';
+  let code=''; otpInputs.forEach(i=>code+=i.value);
+  if(code.length!==6){e2.textContent='请输入完整6位验证码';return;}
+  verifyBtn.disabled=true; verifyBtn.textContent='验证中...';
+  try {
+    // 登录态是服务端下发的 HttpOnly Cookie，前端不碰 token，验成功直接回首页
+    const {ok, data} = await verifyCode(chatId.value.trim(), code);
+    if(ok){ location.href='/'; }
+    else { e2.textContent=data.message||'验证失败'; otpInputs.forEach(i=>i.value=''); otpInputs[0].focus(); }
+  } catch { e2.textContent='网络错误'; }
+  finally { verifyBtn.disabled=false; verifyBtn.textContent='验证并登录'; }
+});
+</script>
+</body>
+</html>

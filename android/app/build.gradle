@@ -1,0 +1,93 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+    id 'org.jetbrains.kotlin.plugin.serialization'
+}
+
+// 签名钥匙不进 git；换钥匙手机上要先卸载才装得上新版（没发出去的改动会跟着没了）
+def keys = new Properties()
+def keyFile = file(System.getProperty('user.home') + '/.config/todo/android-keystore.properties')
+if (keyFile.exists()) keyFile.withInputStream { keys.load(it) }
+
+android {
+    namespace 'com.randy.todo'
+    compileSdk 35
+    buildToolsVersion '35.0.1'
+    buildFeatures { buildConfig true; compose true }
+    defaultConfig {
+        applicationId 'com.randy.todo'
+        minSdk 31
+        targetSdk 31    // 手机是 Android 12，就按它测过的来；只自己侧载，不上 Play，不用追新
+        versionCode 6
+        versionName '1.5'
+        buildConfigField 'String', 'BASE_URL', '"https://todo.example.com"'
+        manifestPlaceholders = [cleartext: 'false']
+        resourceConfigurations += ['zh-rCN']    // 依赖库带的几十种语言不要
+    }
+    signingConfigs {
+        if (keys['storeFile']) release {
+            storeFile file(keys['storeFile'])
+            storePassword keys['password']
+            keyAlias keys['alias']
+            keyPassword keys['password']
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.findByName('release')
+        }
+        // debug / smoke 都连本机的测试后端（tools/devserver.py；模拟器里 10.0.2.2 = 这台电脑），永远不碰正式站
+        debug {
+            applicationIdSuffix '.debug'
+            buildConfigField 'String', 'BASE_URL', '"http://10.0.2.2:5093"'
+            manifestPlaceholders = [cleartext: 'true']
+        }
+        // 跟 release 一样混淆裁剪，只是连测试后端：正式包能不能跑靠它验
+        smoke {
+            initWith release
+            applicationIdSuffix '.smoke'
+            buildConfigField 'String', 'BASE_URL', '"http://10.0.2.2:5093"'
+            manifestPlaceholders = [cleartext: 'true']
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    // NullSafeMutableLiveData：lifecycle 2.9 带的这条检查跟 AGP 8.7 的 lint 对不上，一跑就崩；这里没用 LiveData
+    // 其余几条：不上 Play、界面只有中文、依赖不追新
+    lint {
+        checkReleaseBuilds false
+        disable 'NullSafeMutableLiveData', 'ExpiredTargetSdkVersion', 'AppBundleLocaleChanges', 'HardcodedText', 'GradleDependency', 'ObsoleteSdkInt', 'Overdraw'
+        textReport true
+    }
+    packaging { resources { excludes += ['/META-INF/{AL2.0,LGPL2.1}', 'DebugProbesKt.bin', 'kotlin-tooling-metadata.json'] } }
+    testOptions { unitTests.all { maxHeapSize = '1g'; systemProperty 'repo', rootProject.file('..').absolutePath; testLogging { exceptionFormat 'full' } } }
+}
+
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2025.06.01')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.core:core-ktx:1.16.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.1'
+    implementation 'androidx.lifecycle:lifecycle-process:2.9.1'
+    implementation 'androidx.work:work-runtime-ktx:2.10.2'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    implementation 'sh.calvin.reorderable:reorderable:2.4.3'    // 长按把手拖动排序
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2'
+    testImplementation 'com.ibm.icu:icu4j:77.1'                  // 手机上用系统自带的 android.icu，一样的排序规则
+}

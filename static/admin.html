@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>白名单 · 待办</title>
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<!-- 一加手机拨静音键发的 F3，别让安卓 Chrome 打开「在网页中查找」（见 index.html） -->
+<script>addEventListener('keydown', e => { if (e.key === 'F3' && (/Android/.test(navigator.userAgent) || 'onorientationchange' in window)) e.preventDefault(); }, true);</script>
+<link rel="stylesheet" href="/css/app.css">
+<style>
+  body { overflow: auto; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 24px 16px 48px; }
+  .wrap h1 { font-size: 22px; margin: 8px 0 4px; }
+  .wrap p { color: var(--muted); margin: 0 0 16px; font-size: 14px; }
+  .card { background: var(--row); border-radius: 10px; box-shadow: var(--shadow); padding: 6px; margin-bottom: 16px; }
+  .acc { display: flex; align-items: center; gap: 10px; padding: 10px 10px; border-top: 1px solid var(--line); }
+  .acc:first-child { border-top: 0; }
+  .acc b { font-variant-numeric: tabular-nums; }
+  .acc span { flex: 1; color: var(--muted); }
+  .add { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px; }
+  .add input { flex: 1 1 140px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; background: var(--panel); }
+  .msg { min-height: 20px; font-size: 14px; color: var(--danger); padding: 0 10px 8px; }
+  a.back { color: var(--accent); text-decoration: none; }
+  /* 网站更新（从 GitHub 同步）：跟名单是两回事，单独一张卡放在页首（不用往下翻），只有管理员看得到 */
+  #sync-card { margin: 12px 0 20px; padding: 14px; }
+  #sync-card h2 { font-size: 17px; margin: 0 0 10px; }
+  #sync-card .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  #sync-card .hint { font-size: 13px; margin: 12px 0 0; }
+  #sync-status { font-size: 14px; margin-top: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+  #sync-status:empty { display: none; }
+  #sync-status.run { color: var(--accent); }
+  #sync-status.ok { color: var(--term); }
+  #sync-status.err { color: var(--danger); }
+  #sync-status.warn { color: #b26b00; }
+  #sync-status .sub { color: var(--muted); font-size: 12px; }
+  #sync-log {
+    margin: 10px 0 0; max-height: 320px; overflow: auto; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px 12px; font-size: 12px; line-height: 1.55;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="/">‹ 回到待办</a>
+  <div class="card" id="sync-card" hidden>
+    <h2>网站更新</h2>
+    <div class="row">
+      <button class="btn primary" type="button" id="sync-btn">同步 GitHub 最新版</button>
+      <button class="btn" type="button" id="sync-check-btn">只检查，不改</button>
+    </div>
+    <div id="sync-status"></div>
+    <pre id="sync-log" hidden></pre>
+    <!-- 中文句子之间别在源码里折行：换行会渲染成一个空格 -->
+    <p class="hint">把 GitHub 上 main 分支的最新代码同步到线上（服务器上的 <code>todo-sync</code>）。服务器上有被直接改过的文件就整个拦下、不覆盖；.env、登录密钥、数据库不会被碰；改了 .py 会重启对应的服务（网站 / 机器人各断几秒），重启后探活不通自动退回上一版。</p>
+  </div>
+  <h1>谁能登录</h1>
+  <p>这里加的是 Telegram Chat ID。对方先给本站机器人发一句 <code>/start</code>，机器人会把他的 Chat ID 回给他。
+     改完立刻生效，不用重启。<b>名单为空时只有管理员能登录。</b></p>
+  <div class="card" id="list">加载中…</div>
+  <div class="card">
+    <form class="add" id="add" autocomplete="off">
+      <input id="id" placeholder="Chat ID" inputmode="numeric" maxlength="64" required>
+      <input id="note" placeholder="备注（比如：老婆）" maxlength="40">
+      <button class="btn primary" type="submit">加进名单</button>
+    </form>
+    <div class="msg" id="msg"></div>
+  </div>
+</div>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const msg = t => { document.getElementById('msg').textContent = t || ''; };
+
+async function call(method, path, body) {
+  const r = await fetch(path, {method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+  if (r.status === 401) { location.href = '/login.html'; throw new Error('未登录'); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `出错了（${r.status}）`);
+  return d;
+}
+
+function show(snap) {
+  const rows = snap.accounts.length ? snap.accounts : snap.admins.map(id => ({id, note: '管理员', admin: true}));
+  document.getElementById('list').innerHTML = rows.map(a => `
+    <div class="acc"><b>${esc(a.id)}</b><span>${esc(a.note)}${a.admin ? '（管理员）' : ''}</span>
+    ${a.admin ? '' : `<button class="btn" type="button" data-del="${esc(a.id)}">移除</button>`}</div>`).join('');
+}
+
+async function refresh() {
+  try { show(await call('GET', '/api/admin/accounts')); } catch (e) { document.getElementById('list').textContent = e.message; return false; }
+  return true;
+}
+
+document.getElementById('add').addEventListener('submit', async e => {
+  e.preventDefault();
+  msg('');
+  try {
+    show(await call('POST', '/api/admin/accounts', {id: document.getElementById('id').value.trim(), note: document.getElementById('note').value.trim()}));
+    e.target.reset();
+  } catch (err) { msg(err.message); }
+});
+
+document.getElementById('list').addEventListener('click', async e => {
+  const b = e.target.closest('[data-del]');
+  if (!b) return;
+  if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '确定移除？'; b.classList.add('danger'); return; }
+  try { show(await call('DELETE', `/api/admin/accounts/${encodeURIComponent(b.dataset.del)}`)); } catch (err) { msg(err.message); }
+});
+
+// ---------------------------------------------------------------------------
+// 网站更新：从 GitHub 同步。真正干活的是服务器上的 todo-sync，这里只是起一次、轮询输出。
+// 改了 .py 它会重启网站 —— 那几秒接口不通（nginx 回 502），接着等，别当成失败。
+// 输出是服务器上的脚本打的，一律 textContent，不进 innerHTML。同步按钮点一下就同步，不要二次确认（用户 11-20 定）。
+// ---------------------------------------------------------------------------
+const SYNC_POLL_MS = 1500;
+const SYNC_MISS_MAX = 80;          // 连着 80 次（约 2 分钟）问不到才放弃
+const $ = id => document.getElementById(id);
+let SYNC = null, syncTimer = null, syncMisses = 0;
+
+function bjTime(ts) {              // 秒 → 北京时间「11-20 10:05」
+  return new Date((ts + 8 * 3600) * 1000).toISOString().slice(5, 16).replace('T', ' ');
+}
+
+function setSyncStatus(text, kind, sub) {
+  const el = $('sync-status');
+  el.className = kind || '';
+  el.textContent = text || '';
+  if (sub) {
+    const s = document.createElement('div');
+    s.className = 'sub';
+    s.textContent = sub;
+    el.appendChild(s);
+  }
+}
+
+function renderSync(st) {
+  SYNC = st;
+  const running = st.state === 'running';
+  $('sync-btn').disabled = running || !st.available;
+  $('sync-check-btn').disabled = running || !st.available;
+
+  const log = $('sync-log');
+  const hasLog = !!(st.log && st.log.trim());
+  log.hidden = !hasLog;
+  if (hasLog) {
+    const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+    log.textContent = (st.truncated ? '……（前面的省略了）\n' : '') + st.log;
+    if (running || atBottom) log.scrollTop = log.scrollHeight;
+  }
+
+  const what = st.mode === 'check' ? '检查' : '同步';
+  const when = typeof st.started === 'number' ? bjTime(st.started) : '';
+  if (running) {
+    const secs = typeof st.started === 'number' ? Math.max(0, Math.round(Date.now() / 1000 - st.started)) : 0;
+    setSyncStatus('正在' + what + '…（' + secs + ' 秒）', 'run',
+      st.mode === 'sync' ? '改了 .py 的话会重启网站，断的那几秒这一页会接着等。' : '');
+  } else if (!st.available) {
+    setSyncStatus('服务器上没找到 todo-sync，这里点不了。', 'warn',
+      '找的是 ~/bin、~/.local/bin、/usr/local/bin 和 PATH；装在别处就在 .env 里写 TODO_SYNC_BIN=路径，重启网站生效。');
+  } else if (st.state === 'never') {
+    setSyncStatus('还没从网页同步过。改完的代码先 push 到 GitHub（main），再点上面的按钮。', '');
+  } else if (st.state === 'done' && st.rc === 0) {
+    if (st.mode === 'check') setSyncStatus('检查完了（北京时间 ' + when + '）。会变什么看下面的输出。', 'ok');
+    else setSyncStatus('✅ 同步完成（北京时间 ' + when + '）', 'ok', '这一页本身要是也更新了，刷新一下才看得到。');
+  } else if (st.state === 'done') {
+    setSyncStatus((st.mode === 'check' ? '检查结束' : '❌ 同步没成功') + '（北京时间 ' + when + '，退出码 ' + st.rc + '）。原因看下面的输出。',
+      st.mode === 'check' ? 'warn' : 'err');
+  } else if (st.state === 'error') {
+    setSyncStatus('❌ ' + what + '没起来（北京时间 ' + when + '）：' + (st.error || '原因不明'), 'err');
+  } else if (st.state === 'lost') {
+    setSyncStatus('⚠️ ' + what + '中途断了，没拿到结果（北京时间 ' + when + '）。看下面的输出；不放心就 SSH 上去看一眼。', 'warn');
+  }
+}
+
+function scheduleSyncPoll() { clearTimeout(syncTimer); syncTimer = setTimeout(loadSync, SYNC_POLL_MS); }
+function stopSyncPoll() { clearTimeout(syncTimer); syncTimer = null; }
+
+async function loadSync() {
+  let r;
+  try {
+    r = await fetch('/api/admin/sync');
+    if (r.status === 401) { location.href = '/login.html'; return; }
+    if (r.status === 403) { stopSyncPoll(); return; }
+    if (r.status === 404) {
+      stopSyncPoll();
+      setSyncStatus('同步接口不在了（多半刚退回了旧版），刷新这一页看看。', 'warn');
+      return;
+    }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const st = await r.json();
+    syncMisses = 0;
+    $('sync-card').hidden = false;
+    renderSync(st);
+    if (st.state === 'running') scheduleSyncPoll(); else stopSyncPoll();
+  } catch (e) {
+    // 重启那几秒 nginx 回 502 / 连不上：正在等一次同步的话就接着等
+    if (!SYNC || SYNC.state !== 'running') return;
+    if (++syncMisses < SYNC_MISS_MAX) {
+      setSyncStatus('网站在重启，等它回来…', 'run');
+      scheduleSyncPoll();
+    } else {
+      setSyncStatus('等了两分钟网站还没回来。稍后刷新这一页看结果，或者 SSH 上去看看。', 'err');
+    }
+  }
+}
+
+async function startSync(mode) {
+  $('sync-btn').disabled = true;
+  $('sync-check-btn').disabled = true;
+  setSyncStatus(mode === 'check' ? '正在检查…' : '正在同步…', 'run');
+  const failed = text => {
+    renderSync(SYNC && SYNC.state !== 'running' ? SYNC : {state: 'never', available: true});
+    setSyncStatus('❌ ' + text, 'err');
+  };
+  try {
+    const r = await fetch('/api/admin/sync', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({mode})});
+    if (r.status === 401) { location.href = '/login.html'; return; }
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 202 || (r.status === 409 && data.state === 'running')) {
+      syncMisses = 0;
+      renderSync(data);
+      if (r.status === 409) setSyncStatus('上一次同步还没跑完，接着看那一次…', 'run');
+      if (data.state === 'running') scheduleSyncPoll();
+      return;
+    }
+    if (data && data.state) SYNC = data;
+    failed(data.error || ('HTTP ' + r.status));
+  } catch (err) {
+    failed((err && err.message) || String(err));
+  }
+}
+
+$('sync-btn').addEventListener('click', () => startSync('sync'));
+$('sync-check-btn').addEventListener('click', () => startSync('check'));
+
+// 同步那张卡等名单读回来（= 确认是管理员）再问，非管理员不多撞一个 403
+refresh().then(ok => { if (ok) loadSync(); });
+</script>
+</body>
+</html>

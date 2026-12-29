@@ -1,0 +1,14 @@
+[Unit]
+Description=待办 todo（网站：登录网关 + 接口，127.0.0.1:8768）
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/todo
+ExecStart=/bin/bash /opt/todo/start.sh
+Restart=on-failure
+RestartSec=5s
+UMask=0027
+
+[Install]
+WantedBy=default.target

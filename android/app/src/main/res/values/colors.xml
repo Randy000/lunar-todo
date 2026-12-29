@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 启动画面、小组件用（app 里的颜色在 ui/Theme.kt，同一套） -->
+<resources>
+    <color name="bg">#F4F5F7</color>
+    <color name="card">#FFFFFF</color>
+    <color name="text">#1D2125</color>
+    <color name="muted">#687280</color>
+    <color name="accent">#2563EB</color>
+    <color name="danger">#D92D20</color>
+</resources>

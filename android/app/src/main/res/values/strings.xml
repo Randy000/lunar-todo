@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 界面上的字都直接写在代码里（只有中文）；这里只放系统要读的 -->
+<resources>
+    <string name="app_name">待办</string>
+    <string name="add_task">添加任务</string>
+    <string name="widget_about">今天要做的，点圈勾掉</string>
+</resources>
